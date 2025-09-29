@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Box,
   Grid,
@@ -35,6 +35,7 @@ import {
   updateInventory,
   generateBatchCode,
   onAuthChange,
+  getProductionLogsFiltered
 } from '../services/firebase';
 
 function BakeryDashboard() {
@@ -54,6 +55,12 @@ function BakeryDashboard() {
   const [quantity, setQuantity] = useState('');
   const [dosageMg, setDosageMg] = useState('');
   const [batchCode, setBatchCode] = useState('');
+  // Production log state
+const [filterProduct, setFilterProduct] = useState('');
+const [filterUser, setFilterUser] = useState('');
+const [filterBatchPrefix, setFilterBatchPrefix] = useState('');
+const [startDate, setStartDate] = useState(todayStr);
+const [endDate, setEndDate] = useState(todayStr);
 
   useEffect(() => {
     loadData();
@@ -74,13 +81,29 @@ function BakeryDashboard() {
       setOilBatches(oilBatchesData);
       setPendingRequests(requestsData);
       setInventory(inventoryData);
-      await loadTodayProductionLogs();
+      await loadFilteredLogs();
     } catch (error) {
       console.error('Error loading data:', error);
     } finally {
       setLoading(false);
     }
   };
+  const loadFilteredLogs = async (overrides = {}) => {
+  try {
+    const logs = await getProductionLogsFiltered({
+      startDate,
+      endDate,
+      productAcronym: filterProduct || undefined,
+      userEmail: filterUser || undefined,
+      batchPrefix: filterBatchPrefix || undefined,
+      ...overrides
+    });
+    setTodayLogs(logs);
+  } catch (e) {
+    console.error('Failed to load filtered logs', e);
+  }
+};
+
 
     const loadTodayProductionLogs = async () => {
     try {
@@ -216,6 +239,21 @@ userEmail: currentUser?.email || '',
     }
   };
 
+  const groupedLogsByDate = useMemo(() => {
+  const acc = {};
+  for (const row of todayLogs) {
+    const d = row.date || '—';
+    (acc[d] ||= []).push(row);
+  }
+  // Sort entries within each day by createdAt desc (fallback to 0)
+  Object.values(acc).forEach(list =>
+    list.sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0))
+  );
+  // Sort day keys newest first
+  const dates = Object.keys(acc).sort((a, b) => b.localeCompare(a));
+  return { acc, dates };
+}, [todayLogs]);
+
   const handleMarkFulfilled = async (requestId) => {
     try {
       await updateRetailRequest(requestId, { status: 'fulfilled' });
@@ -224,6 +262,7 @@ userEmail: currentUser?.email || '',
       console.error('Error marking request as fulfilled:', error);
     }
   };
+
 
   if (loading) {
     return (
@@ -396,55 +435,130 @@ userEmail: currentUser?.email || '',
       )}
 
        {activeTab === 2 && (
-         <Card>
-           <CardContent>
-             <Box display="flex" justifyContent="space-between" alignItems="center" mb={2}>
-               <Typography variant="h6" gutterBottom>
-                 Today&apos;s Production Log
-               </Typography>
-               <Button onClick={loadTodayProductionLogs} variant="outlined">Refresh</Button>
-               <Button
-                 onClick={async () => {
-                   try {
-                     const logs = await getRecentProductionLogs(25);
-                     setTodayLogs(logs);
-                   } catch (e) { console.error('Recent logs read failed', e); }
-                 }}
-               variant="text"
-             >
-               Show last 25
-             </Button>
-             </Box>
+  <Card>
+    <CardContent>
+      <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} gap={1}>
+        <Typography variant="h6">Production Log</Typography>
+        <Box display="flex" gap={1} flexWrap="wrap">
+          <Button
+            onClick={() => loadFilteredLogs()}
+            variant="contained"
+          >
+            Apply
+          </Button>
+          <Button
+            onClick={() => {
+              setFilterProduct('');
+              setFilterUser('');
+              setFilterBatchPrefix('');
+              setStartDate(todayStr);
+              setEndDate(todayStr);
+              loadFilteredLogs({ startDate: todayStr, endDate: todayStr, productAcronym: undefined, userEmail: undefined, batchPrefix: undefined });
+            }}
+            variant="text"
+          >
+            Reset (Today)
+          </Button>
+          <Button
+            onClick={async () => {
+              try {
+                const logs = await getRecentProductionLogs(25);
+                setTodayLogs(logs);
+              } catch (e) { console.error('Recent logs read failed', e); }
+            }}
+            variant="text"
+          >
+            Show last 25
+          </Button>
+        </Box>
+      </Box>
 
-             {todayLogs.length === 0 ? (
-               <Alert severity="info">No production logs for today</Alert>
-             ) : (
-               <List>
-                 {todayLogs.map((log) => (
-                   <React.Fragment key={log.id}>
-                     <ListItem>
-                       <ListItemText
-                         primary={`${log.productAcronym} — ${log.quantityProduced} units @ ${log.dosageMg}mg`}
-                         secondary={
-                           <Box>
-                             <Typography variant="body2">
-                               Batch: {log.batchCode} • Oil: {log.oilBatchCode || '—'} ({log.oilType || '—'})
-                             </Typography>
-                             <Typography variant="caption" color="text.secondary">
-                               User: {log.userEmail || log.userId || '—'}
-                             </Typography>
-                           </Box>
-                         }
-                       />
-                     </ListItem>
-                     <Divider />
+      {/* Filter bar */}
+      <Box display="grid" gridTemplateColumns="repeat(12, 1fr)" gap={2} mb={2}>
+        <TextField
+          label="Start Date"
+          type="date"
+          value={startDate}
+          onChange={(e) => setStartDate(e.target.value)}
+          InputLabelProps={{ shrink: true }}
+          sx={{ gridColumn: 'span 3' }}
+        />
+        <TextField
+          label="End Date"
+          type="date"
+          value={endDate}
+          onChange={(e) => setEndDate(e.target.value)}
+          InputLabelProps={{ shrink: true }}
+          sx={{ gridColumn: 'span 3' }}
+        />
+        <FormControl sx={{ gridColumn: 'span 3' }}>
+          <InputLabel>Product</InputLabel>
+          <Select
+            label="Product"
+            value={filterProduct}
+            onChange={(e) => setFilterProduct(e.target.value)}
+          >
+            <MenuItem value="">All</MenuItem>
+            {products.map((p) => (
+              <MenuItem key={p.id} value={p.acronym}>
+                {p.name} ({p.acronym})
+              </MenuItem>
+            ))}
+          </Select>
+        </FormControl>
+        <TextField
+          label="Batch Code starts with…"
+          value={filterBatchPrefix}
+          onChange={(e) => setFilterBatchPrefix(e.target.value)}
+          sx={{ gridColumn: 'span 3' }}
+        />
+        <TextField
+          label="User email (exact)"
+          value={filterUser}
+          onChange={(e) => setFilterUser(e.target.value)}
+          sx={{ gridColumn: 'span 6' }}
+        />
+      </Box>
+
+      {/* Grouped list */}
+      {groupedLogsByDate.dates.length === 0 ? (
+        <Alert severity="info">No logs for the selected filters</Alert>
+      ) : (
+        groupedLogsByDate.dates.map((d) => (
+          <Box key={d} sx={{ mb: 2 }}>
+            <Typography variant="subtitle1" sx={{ fontWeight: 600, mb: 1 }}>
+              {d}
+            </Typography>
+            <Card variant="outlined">
+              <List>
+                {groupedLogsByDate.acc[d].map((log) => (
+                  <React.Fragment key={log.id}>
+                    <ListItem>
+                      <ListItemText
+                        primary={`${log.productAcronym} — ${log.quantityProduced} units @ ${log.dosageMg}mg`}
+                        secondary={
+                          <Box>
+                            <Typography variant="body2">
+                              Batch: {log.batchCode} • Oil: {log.oilBatchCode || '—'} ({log.oilType || '—'})
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary">
+                              User: {log.userEmail || log.userId || '—'}
+                            </Typography>
+                          </Box>
+                        }
+                      />
+                    </ListItem>
+                    <Divider />
                   </React.Fragment>
                 ))}
               </List>
-            )}
-          </CardContent>
-        </Card>
+            </Card>
+          </Box>
+        ))
       )}
+    </CardContent>
+  </Card>
+)}
     </Box>
   );
 }

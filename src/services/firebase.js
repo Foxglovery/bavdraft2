@@ -362,6 +362,44 @@ export const getRecentProductionLogs = async (limitCount = 25) => {
     .slice(0, limitCount);
 };
 
+export const getProductionLogsFiltered = async ({
+  startDate, // 'YYYY-MM-DD' (inclusive)
+  endDate, // 'YYYY-MM-DD' (inclusive)
+  productAcronym, // exact match optional
+  userEmail, // exact match optional
+  batchPrefix, // prefix on batchCode optional
+  limitCount = 100,
+} = {}) => {
+  const base = collection(db, "productionLogs");
+  const constraints = [];
+
+  // Date range (safe + cheap)
+  if (startDate) constraints.push(where("date", ">=", startDate));
+  if (endDate) constraints.push(where("date", "<=", endDate));
+
+  // Exact facets (cheap)
+  if (productAcronym)
+    constraints.push(where("productAcronym", "==", productAcronym));
+  if (userEmail) constraints.push(where("userEmail", "==", userEmail));
+
+  // Run the query (no orderBy to avoid composite index requirements)
+  const q = query(base, ...constraints);
+  const snap = await getDocs(q);
+
+  // Client-side filter for prefix + client-side sort
+  let rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+
+  if (batchPrefix) {
+    const p = batchPrefix.toLowerCase();
+    rows = rows.filter((r) => (r.batchCode || "").toLowerCase().startsWith(p));
+  }
+
+  rows.sort(
+    (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+  );
+  return rows.slice(0, limitCount);
+};
+
 // Retail requests collection
 export const addRetailRequest = async (requestData) => {
   return addDoc(collection(db, "retailRequests"), {
