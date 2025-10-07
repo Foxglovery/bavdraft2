@@ -521,8 +521,8 @@ userEmail: currentUser?.email || '',
   <InputLabel>Product</InputLabel>
   <Select
     label="Product"
-    value={filterProduct}
-    onChange={(e) => setFilterProduct(e.target.value)}
+    value={filterAcronym}
+    onChange={(e) => setFilterAcronym(e.target.value)}
   >
     <MenuItem value="">All</MenuItem>
     {products.map((p) => (
@@ -532,6 +532,7 @@ userEmail: currentUser?.email || '',
     ))}
   </Select>
 </FormControl>
+
 
         {/* <TextField
           label="Batch Code starts with…"
