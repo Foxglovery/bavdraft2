@@ -56,17 +56,31 @@ function BakeryDashboard() {
   const [dosageMg, setDosageMg] = useState('');
   const [batchCode, setBatchCode] = useState('');
   // Production log state
-const [filterProduct, setFilterProduct] = useState('');
+const [filterAcronym, setFilterAcronym] = useState('');
 const [filterUser, setFilterUser] = useState('');
-const [filterBatchPrefix, setFilterBatchPrefix] = useState('');
-const [startDate, setStartDate] = useState(todayStr);
-const [endDate, setEndDate] = useState(todayStr);
+const [startDate, setStartDate] = useState(''); // blank = no lower bound
+const [endDate, setEndDate] = useState('');     // blank = no upper bound
 
   useEffect(() => {
     loadData();
     const unsub = onAuthChange((u) => setCurrentUser(u));
     return () => unsub();
   }, []);
+
+  useEffect(() => {
+  const t = setTimeout(() => {
+    loadFilteredLogs({
+      startDate: startDate || undefined,
+      endDate: endDate || undefined,
+      productAcronym: filterAcronym || undefined,
+      userEmail: filterUser || undefined,
+    });
+  }, 250); // debounce typing
+  return () => clearTimeout(t);
+}, [startDate, endDate, filterAcronym, filterUser]);
+
+
+  
 
   const loadData = async () => {
     try {
@@ -88,14 +102,13 @@ const [endDate, setEndDate] = useState(todayStr);
       setLoading(false);
     }
   };
-  const loadFilteredLogs = async (overrides = {}) => {
+ const loadFilteredLogs = async (overrides = {}) => {
   try {
     const logs = await getProductionLogsFiltered({
-      startDate,
-      endDate,
-      productAcronym: filterProduct || undefined,
+      startDate: startDate || undefined, // blank means: don't filter by date
+      endDate: endDate || undefined,
+      productAcronym: filterAcronym || undefined,
       userEmail: filterUser || undefined,
-      batchPrefix: filterBatchPrefix || undefined,
       ...overrides
     });
     setTodayLogs(logs);
@@ -103,6 +116,7 @@ const [endDate, setEndDate] = useState(todayStr);
     console.error('Failed to load filtered logs', e);
   }
 };
+
 
 
     const loadTodayProductionLogs = async () => {
@@ -440,25 +454,37 @@ userEmail: currentUser?.email || '',
       <Box display="flex" justifyContent="space-between" alignItems="center" mb={2} gap={1}>
         <Typography variant="h6">Production Log</Typography>
         <Box display="flex" gap={1} flexWrap="wrap">
-          <Button
+          {/* <Button
             onClick={() => loadFilteredLogs()}
             variant="contained"
           >
             Apply
-          </Button>
+          </Button> */}
           <Button
-            onClick={() => {
-              setFilterProduct('');
-              setFilterUser('');
-              setFilterBatchPrefix('');
-              setStartDate(todayStr);
-              setEndDate(todayStr);
-              loadFilteredLogs({ startDate: todayStr, endDate: todayStr, productAcronym: undefined, userEmail: undefined, batchPrefix: undefined });
-            }}
-            variant="text"
-          >
-            Reset (Today)
-          </Button>
+  onClick={() => {
+    setFilterAcronym('');
+    setFilterUser('');
+    setStartDate(todayStr);
+    setEndDate(todayStr);
+    loadFilteredLogs({ startDate: todayStr, endDate: todayStr, productAcronym: undefined, userEmail: undefined });
+  }}
+  variant="text"
+>
+  Reset (Today)
+</Button>
+<Button
+  onClick={() => {
+    setFilterAcronym('');
+    setFilterUser('');
+    setStartDate('');
+    setEndDate('');
+    loadFilteredLogs({ startDate: undefined, endDate: undefined, productAcronym: undefined, userEmail: undefined });
+  }}
+  variant="text"
+>
+  Reset (All)
+</Button>
+
           <Button
             onClick={async () => {
               try {
@@ -492,26 +518,27 @@ userEmail: currentUser?.email || '',
           sx={{ gridColumn: 'span 3' }}
         />
         <FormControl sx={{ gridColumn: 'span 3' }}>
-          <InputLabel>Product</InputLabel>
-          <Select
-            label="Product"
-            value={filterProduct}
-            onChange={(e) => setFilterProduct(e.target.value)}
-          >
-            <MenuItem value="">All</MenuItem>
-            {products.map((p) => (
-              <MenuItem key={p.id} value={p.acronym}>
-                {p.name} ({p.acronym})
-              </MenuItem>
-            ))}
-          </Select>
-        </FormControl>
-        <TextField
+  <InputLabel>Product</InputLabel>
+  <Select
+    label="Product"
+    value={filterProduct}
+    onChange={(e) => setFilterProduct(e.target.value)}
+  >
+    <MenuItem value="">All</MenuItem>
+    {products.map((p) => (
+      <MenuItem key={p.id} value={p.acronym}>
+        {p.name} ({p.acronym})
+      </MenuItem>
+    ))}
+  </Select>
+</FormControl>
+
+        {/* <TextField
           label="Batch Code starts with…"
           value={filterBatchPrefix}
           onChange={(e) => setFilterBatchPrefix(e.target.value)}
           sx={{ gridColumn: 'span 3' }}
-        />
+        /> */}
         <TextField
           label="User email (exact)"
           value={filterUser}
