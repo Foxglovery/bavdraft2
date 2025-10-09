@@ -136,9 +136,9 @@ const normalizeProductBatch = (data) => {
     productAcronym: String(data.productAcronym).trim(),
     productId: withCollectionPath(String(data.productId).trim(), "products"),
     quantityProduced: Number(data.quantityProduced),
-    remainingQuanity: Number(
-      data.remainingQuanity !== undefined
-        ? data.remainingQuanity
+    remainingQuantity: Number(
+      data.remainingQuantity !== undefined
+        ? data.remainingQuantity
         : data.quantityProduced
     ),
   };
@@ -502,6 +502,48 @@ export const createOrUpdateUserDocument = async (uid, userData) => {
     },
     { merge: true }
   ); // merge: true will update existing document or create new one
+};
+
+// --- Label print queue ---
+export const addLabelToQueue = async (item) => {
+  // item: { userId, userEmail, batchId, batchCode, productAcronym, dosageMg, oilType, dateStr, qty }
+  return addDoc(collection(db, "labelQueue"), {
+    ...item,
+    printed: false,
+    createdAt: serverTimestamp(),
+  });
+};
+
+export const getMyLabelQueue = async (userId) => {
+  const q = query(
+    collection(db, "labelQueue"),
+    where("userId", "==", userId),
+    where("printed", "==", false)
+  );
+  const snap = await getDocs(q);
+  const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  // client-side sort newest first (avoid index requirement)
+  rows.sort(
+    (a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)
+  );
+  return rows;
+};
+
+export const markQueuePrinted = async (userId) => {
+  const q = query(
+    collection(db, "labelQueue"),
+    where("userId", "==", userId),
+    where("printed", "==", false)
+  );
+  const snap = await getDocs(q);
+  const batchUpdates = snap.docs.map((d) =>
+    updateDoc(d.ref, { printed: true, printedAt: serverTimestamp() })
+  );
+  await Promise.all(batchUpdates);
+};
+
+export const deleteFromQueue = async (docId) => {
+  return deleteDoc(doc(db, "labelQueue", docId));
 };
 
 // Utility function for batch code generation

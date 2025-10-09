@@ -4,6 +4,10 @@ import {
   Grid,
   Card,
   CardContent,
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
   Typography,
   TextField,
   Button,
@@ -23,6 +27,9 @@ import {
 } from '@mui/material';
 import {
   addInventory,
+  addLabelToQueue,
+  getMyLabelQueue,
+  markQueuePrinted,
   addProductionLog,
   getProductionLogsByDate,
   getRecentProductionLogs,
@@ -61,11 +68,41 @@ const [filterUser, setFilterUser] = useState('');
 const [startDate, setStartDate] = useState(''); // blank = no lower bound
 const [endDate, setEndDate] = useState('');     // blank = no upper bound
 
+// QR Code labels and scanning
+const [labelQueue, setLabelQueue] = useState([]);
+const [askQtyFor, setAskQtyFor] = useState(null); // the log row we’re adding
+const [printOpen, setPrintOpen] = useState(false);
+const [perSheet, setPerSheet] = useState(12); // 6 or 12
+const [labelQty, setLabelQty] = useState('');
+const [labelSaving, setLabelSaving] = useState(false);
+
+const loadMyQueue = async () => {
+  if (!currentUser?.uid) return;
+  try {
+    const rows = await getMyLabelQueue(currentUser.uid);
+    setLabelQueue(rows);
+  } catch (e) {
+    console.error('[LabelQueue] loadMyQueue failed', e);
+  }
+};
+
+
   useEffect(() => {
     loadData();
-    const unsub = onAuthChange((u) => setCurrentUser(u));
+    const unsub = onAuthChange(async (u) => {
+      setCurrentUser(u);
+      if (u?.uid) {
+        await loadMyQueue();   // keep the queue in sync as soon as we know the user
+      } else {
+        setLabelQueue([]);
+      }
+    });
     return () => unsub();
   }, []);
+  // keep an eye on this, may need to delete
+  useEffect(() => {
+  if (currentUser?.uid) loadMyQueue();
+}, [currentUser?.uid]);
 
   useEffect(() => {
   const t = setTimeout(() => {
@@ -287,6 +324,7 @@ userEmail: currentUser?.email || '',
   }
 
   return (
+    
     <Box>
       <Typography variant="h4" component="h1" gutterBottom>
         Bakery Dashboard
@@ -496,6 +534,28 @@ userEmail: currentUser?.email || '',
           >
             Show last 25
           </Button>
+          <Chip label={`Queued: ${labelQueue.reduce((a, b) => a + (b.qty || 0), 0)} labels`} />
+<Button
+  variant="outlined"
+  onClick={() => setPrintOpen(true)}
+  disabled={labelQueue.length === 0}
+>
+  Print labels
+</Button>
+<Button
+  variant="text"
+  disabled={labelQueue.length === 0}
+  onClick={async () => {
+    try {
+      await markQueuePrinted(currentUser.uid);
+      await loadMyQueue(); // refresh
+    } catch (e) {
+      console.error('Clear (archive) failed', e);
+    }
+  }}
+>
+  Clear queue (archive)
+</Button>
         </Box>
       </Box>
 
@@ -560,31 +620,128 @@ userEmail: currentUser?.email || '',
             <Card variant="outlined">
               <List>
                 {groupedLogsByDate.acc[d].map((log) => (
-                  <React.Fragment key={log.id}>
-                    <ListItem>
-                      <ListItemText
-                        primary={`${log.productAcronym} — ${log.quantityProduced} units @ ${log.dosageMg}mg`}
-                        secondary={
-                          <Box>
-                            <Typography variant="body2">
-                              Batch: {log.batchCode} • Oil: {log.oilBatchCode || '—'} ({log.oilType || '—'})
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary">
-                              User: {log.userEmail || log.userId || '—'}
-                            </Typography>
-                          </Box>
-                        }
-                      />
-                    </ListItem>
-                    <Divider />
-                  </React.Fragment>
-                ))}
+  <React.Fragment key={log.id}>
+    <ListItem
+      secondaryAction={
+        <Button
+          size="small"
+          variant="outlined"
+          onClick={() => setAskQtyFor(log)}
+        >
+          Add to queue
+        </Button>
+      }
+    >
+      <ListItemText
+        primary={`${log.productAcronym} — ${log.quantityProduced} units @ ${log.dosageMg}mg`}
+        secondary={
+          <Box>
+            <Typography variant="body2">
+              Batch: {log.batchCode} • Oil: {log.oilBatchCode || '—'} ({log.oilType || '—'})
+            </Typography>
+            <Typography variant="caption" color="text.secondary">
+              User: {log.userEmail || log.userId || '—'}
+            </Typography>
+          </Box>
+        }
+      />
+    </ListItem>
+    <Divider />
+  </React.Fragment>
+))}
+
               </List>
             </Card>
           </Box>
         ))
       )}
     </CardContent>
+    <Dialog open={!!askQtyFor} onClose={() => { setAskQtyFor(null); setLabelQty(''); }}>
+  <DialogTitle>Add to queue</DialogTitle>
+  <DialogContent>
+    <TextField
+      autoFocus
+      margin="dense"
+      label="Quantity to encode"
+      type="number"
+      fullWidth
+      value={labelQty}
+      onChange={(e) => setLabelQty(e.target.value)}
+      inputProps={{ min: 1 }}
+      helperText={
+        askQtyFor
+          ? `${askQtyFor.batchCode} — ${askQtyFor.productAcronym} @ ${askQtyFor.dosageMg}mg`
+          : ''
+      }
+    />
+  </DialogContent>
+  <DialogActions>
+    <Button
+      onClick={() => {
+        setAskQtyFor(null);
+        setLabelQty('');
+      }}
+      disabled={labelSaving}
+    >
+      Cancel
+    </Button>
+    <Button
+      variant="contained"
+      disabled={labelSaving}
+      onClick={async () => {
+        try {
+          setLabelSaving(true);
+
+          // --- validation + debug logs ---
+          const qty = parseInt(labelQty, 10);
+          if (!currentUser?.uid) {
+            console.warn('[LabelQueue] No currentUser.uid, aborting');
+            return;
+          }
+          if (!askQtyFor) {
+            console.warn('[LabelQueue] No askQtyFor row, aborting');
+            return;
+          }
+          if (!qty || qty <= 0) {
+            console.warn('[LabelQueue] Invalid qty:', labelQty);
+            return;
+          }
+
+          console.log('[LabelQueue] Saving', {
+            userId: currentUser.uid,
+            qty,
+            batchCode: askQtyFor.batchCode,
+            productAcronym: askQtyFor.productAcronym,
+          });
+
+          await addLabelToQueue({
+            userId: currentUser.uid,
+            userEmail: currentUser.email || '',
+            batchId: askQtyFor.batchId || '',
+            batchCode: askQtyFor.batchCode || '',
+            productAcronym: askQtyFor.productAcronym || '',
+            dosageMg: askQtyFor.dosageMg ?? 0,
+            oilType: askQtyFor.oilType || '',
+            // your logs use `date` (YYYY-MM-DD); this is fine either way:
+            dateStr: askQtyFor.date || '',
+            qty,
+          });
+
+          await loadMyQueue();
+          setAskQtyFor(null);
+          setLabelQty('');
+        } catch (err) {
+          console.error('[LabelQueue] Save failed:', err);
+          alert('Failed to add to queue. See console for details.');
+        } finally {
+          setLabelSaving(false);
+        }
+      }}
+    >
+      {labelSaving ? 'Saving…' : 'Save'}
+    </Button>
+  </DialogActions>
+</Dialog>
   </Card>
 )}
     </Box>
