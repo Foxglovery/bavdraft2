@@ -558,6 +558,123 @@ export const generateBatchCode = (
   return `${productCode}-DC${oilBatchNumber}-${mm}-${dd}-${yy}`;
 };
 
+// One queue doc per (userId + productAcronym + batchCode) while printed === false
+// Fields: qtyTotal, qtyRemaining
+export const upsertQueueItem = async ({
+  userId,
+  userEmail = "",
+  productAcronym,
+  batchCode,
+  batchId = "",
+  dosageMg = 0,
+  oilType = "",
+  dateStr = "",
+  qty,
+}) => {
+  if (!userId || !productAcronym || !batchCode || !qty)
+    throw new Error("upsertQueueItem: missing fields");
+
+  // find existing unprinted doc for this combo
+  const q = query(
+    collection(db, "labelQueue"),
+    where("userId", "==", userId),
+    where("printed", "==", false),
+    where("productAcronym", "==", productAcronym),
+    where("batchCode", "==", batchCode)
+  );
+  const snap = await getDocs(q);
+
+  if (snap.empty) {
+    // create new doc
+    return addDoc(collection(db, "labelQueue"), {
+      userId,
+      userEmail,
+      productAcronym,
+      batchCode,
+      batchId,
+      dosageMg,
+      oilType,
+      dateStr,
+      qtyTotal: Number(qty),
+      qtyRemaining: Number(qty),
+      printed: false,
+      createdAt: serverTimestamp(),
+    });
+  } else {
+    // increment totals on the first match (there should only be one)
+    const ref = snap.docs[0].ref;
+    return runTransaction(db, async (tx) => {
+      const cur = await tx.get(ref);
+      const data = cur.data() || {};
+      const nextTotal = Number(data.qtyTotal || 0) + Number(qty);
+      const nextRemain = Number(data.qtyRemaining || 0) + Number(qty);
+      tx.update(ref, {
+        qtyTotal: nextTotal,
+        qtyRemaining: nextRemain,
+        lastUpdated: serverTimestamp(),
+      });
+      return ref;
+    });
+  }
+};
+
+// Scan-time consume: decrement queue.qtyRemaining and inventory (and batch remaining) atomically
+export const consumeFromQueue = async ({ queueId, amount = 1 }) => {
+  if (!queueId || !Number.isFinite(amount) || amount <= 0)
+    throw new Error("consumeFromQueue: bad args");
+  const qRef = doc(db, "labelQueue", queueId);
+
+  await runTransaction(db, async (tx) => {
+    const qSnap = await tx.get(qRef);
+    if (!qSnap.exists()) throw new Error("Queue doc not found");
+    const qData = qSnap.data();
+
+    const remain = Number(qData.qtyRemaining || 0);
+    if (remain <= 0) throw new Error("Nothing remaining to consume");
+    const dec = Math.min(remain, Number(amount));
+    const newRemain = remain - dec;
+
+    // 1) update queue
+    tx.update(qRef, {
+      qtyRemaining: newRemain,
+      lastUpdated: serverTimestamp(),
+    });
+
+    // 2) decrement product inventory (your inventory docs use productId = acronym)
+    //    find inventory doc by productId == productAcronym
+    const invQ = query(
+      collection(db, "inventory"),
+      where("productId", "==", qData.productAcronym)
+    );
+    const invSnap = await getDocs(invQ);
+    if (!invSnap.empty) {
+      const invRef = invSnap.docs[0].ref;
+      const inv = invSnap.docs[0].data() || {};
+      const nextAvail = Math.max(0, Number(inv.totalAvailable || 0) - dec);
+      tx.update(invRef, {
+        totalAvailable: nextAvail,
+        lastUpdated: serverTimestamp(),
+      });
+    }
+
+    // 3) decrement batch remaining (if we have a product batch id)
+    if (qData.batchId) {
+      const cleanId = String(qData.batchId).replace("/productBatches/", "");
+      const bRef = doc(db, "productBatches", cleanId);
+      const bSnap = await tx.get(bRef);
+      if (bSnap.exists()) {
+        const b = bSnap.data();
+        const curr = Number(b.remainingQuantity ?? b.quantityProduced ?? 0);
+        const next = Math.max(0, curr - dec);
+        tx.update(bRef, {
+          remainingQuantity: next,
+          lastUpdated: serverTimestamp(),
+        });
+      }
+    }
+  });
+};
+
 console.log("Firebase config:", firebaseConfig);
 
 export { db, auth };

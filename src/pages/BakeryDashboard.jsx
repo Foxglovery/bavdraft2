@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { QRCodeCanvas } from 'qrcode.react';
 import {
   Box,
   Grid,
@@ -8,6 +9,8 @@ import {
   DialogTitle,
   DialogContent,
   DialogActions,
+  AppBar,
+  Toolbar,
   Typography,
   TextField,
   Button,
@@ -27,7 +30,6 @@ import {
 } from '@mui/material';
 import {
   addInventory,
-  addLabelToQueue,
   getMyLabelQueue,
   markQueuePrinted,
   addProductionLog,
@@ -42,8 +44,56 @@ import {
   updateInventory,
   generateBatchCode,
   onAuthChange,
-  getProductionLogsFiltered
+  getProductionLogsFiltered,
+  upsertQueueItem
 } from '../services/firebase';
+
+// functions for labeling and queueing print jobs
+function labelPayload(item) {
+  // Keep it tiny but scannable; include queue doc id so fulfillment can decrement by id
+  return JSON.stringify({ t: 'queue', id: item.id, p: item.productAcronym, b: item.batchCode });
+}
+
+function LabelCell({ item }) {
+  return (
+    <Box className="label-cell" sx={{ p: 1, border: '1px dashed #ddd' }}>
+      <Box display="flex" justifyContent="center">
+        <QRCodeCanvas value={labelPayload(item)} size={128} />
+      </Box>
+      <Box sx={{ mt: 1, textAlign: 'center' }}>
+        <Typography variant="subtitle2">
+          {item.productAcronym} — {item.batchCode}
+        </Typography>
+        <Typography variant="caption" display="block">
+          Total: {item.qtyTotal ?? 0} • Remaining: {item.qtyRemaining ?? 0}
+        </Typography>
+        <Typography variant="caption" color="text.secondary" display="block">
+          {item.dosageMg}mg • {item.oilType} • {item.dateStr}
+        </Typography>
+      </Box>
+    </Box>
+  );
+}
+
+function LabelSheet({ items, perSheet }) {
+  // 6-up = 2x3, 12-up = 3x4
+  const perRow = perSheet === 6 ? 2 : 3;
+  const pages = [];
+  for (let i = 0; i < items.length; i += perSheet) pages.push(items.slice(i, i + perSheet));
+  return (
+    <Box className="print-sheet-wrap">
+      {pages.map((pageItems, pageIndex) => (
+        <Box key={pageIndex} className="print-page">
+          <Box sx={{ display: 'grid', gridTemplateColumns: `repeat(${perRow}, 1fr)`, gap: 2, p: 2 }}>
+            {pageItems.map((it) => <LabelCell key={it.id} item={it} />)}
+          </Box>
+          <div className="page-break" />
+        </Box>
+      ))}
+    </Box>
+  );
+}
+
 
 function BakeryDashboard() {
   const [products, setProducts] = useState([]);
@@ -326,6 +376,14 @@ userEmail: currentUser?.email || '',
   return (
     
     <Box>
+      <style>{`
+    @media print {
+      .MuiAppBar-root, .MuiToolbar-root { display: none !important; }
+      .page-break { page-break-after: always; }
+      @page { size: letter; margin: 0.5in; }
+      .label-cell { border: none !important; }
+    }
+  `}</style>
       <Typography variant="h4" component="h1" gutterBottom>
         Bakery Dashboard
       </Typography>
@@ -534,7 +592,9 @@ userEmail: currentUser?.email || '',
           >
             Show last 25
           </Button>
-          <Chip label={`Queued: ${labelQueue.reduce((a, b) => a + (b.qty || 0), 0)} labels`} />
+          <Chip label={`Queued remaining: ${labelQueue.reduce((a, b) => a + (b.qtyRemaining || 0), 0)}`} />
+            <Chip label={`Items: ${labelQueue.length}`} />
+
 <Button
   variant="outlined"
   onClick={() => setPrintOpen(true)}
@@ -556,6 +616,7 @@ userEmail: currentUser?.email || '',
 >
   Clear queue (archive)
 </Button>
+
         </Box>
       </Box>
 
@@ -714,7 +775,7 @@ userEmail: currentUser?.email || '',
             productAcronym: askQtyFor.productAcronym,
           });
 
-          await addLabelToQueue({
+          await upsertQueueItem({
             userId: currentUser.uid,
             userEmail: currentUser.email || '',
             batchId: askQtyFor.batchId || '',
@@ -742,6 +803,54 @@ userEmail: currentUser?.email || '',
     </Button>
   </DialogActions>
 </Dialog>
+<Dialog open={printOpen} onClose={() => setPrintOpen(false)} fullScreen>
+  <AppBar position="relative">
+    <Toolbar>
+      <Typography sx={{ flexGrow: 1 }}>Print Labels</Typography>
+
+      <FormControl size="small" sx={{ mr: 2 }}>
+        <InputLabel>Per sheet</InputLabel>
+        <Select
+          label="Per sheet"
+          value={perSheet}
+          onChange={(e) => setPerSheet(Number(e.target.value))}
+          style={{ minWidth: 140 }}
+        >
+          <MenuItem value={6}>6 per sheet</MenuItem>
+          <MenuItem value={12}>12 per sheet</MenuItem>
+        </Select>
+      </FormControl>
+
+      <Button color="inherit" variant="outlined" onClick={() => window.print()}>
+        Print
+      </Button>
+      <Button
+        color="inherit"
+        onClick={async () => {
+          try {
+            await markQueuePrinted(currentUser.uid);
+            await loadMyQueue();
+            setPrintOpen(false);
+          } catch (e) {
+            console.error('Mark printed failed', e);
+          }
+        }}
+        sx={{ ml: 1 }}
+      >
+        Mark Printed & Close
+      </Button>
+    </Toolbar>
+  </AppBar>
+
+  <DialogContent sx={{ p: 0 }}>
+    {labelQueue.length === 0 ? (
+      <Box p={3}><Alert severity="info">No labels queued.</Alert></Box>
+    ) : (
+      <LabelSheet items={labelQueue} perSheet={perSheet} />
+    )}
+  </DialogContent>
+</Dialog>
+
   </Card>
 )}
     </Box>
