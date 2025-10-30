@@ -70,6 +70,7 @@ const normalizeProduct = (data) => {
     active: Boolean(data.active),
     inventoryCount: Number(data.inventoryCount),
     name: String(data.name).trim(),
+    unit: data.unit ? String(data.unit).trim() : "pcs", // ✅ default
   };
 };
 

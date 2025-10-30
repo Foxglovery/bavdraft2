@@ -552,12 +552,22 @@ function AdminDashboard() {
             onChange={(e) => setProductForm({ ...productForm, code: e.target.value })}
             sx={{ mb: 2 }}
           /> */}
-          <TextField
-            fullWidth
-            label="Unit"
-            value={productForm.unit}
-            onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })}
-          />
+          <FormControl fullWidth margin="dense">
+    <InputLabel>Unit</InputLabel>
+    <Select
+      value={productForm.unit || "pcs"}
+      onChange={(e) =>
+        setProductForm({ ...productForm, unit: e.target.value })
+      }
+      label="Unit"
+    >
+      <MenuItem value="pcs">pcs</MenuItem>
+      <MenuItem value="oz">oz</MenuItem>
+      <MenuItem value="lb">lb</MenuItem>
+      <MenuItem value="bags">bags</MenuItem>
+      
+    </Select>
+  </FormControl>
         </DialogContent>
         <DialogActions>
           <Button onClick={() => setProductDialogOpen(false)}>Cancel</Button>
