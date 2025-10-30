@@ -64,7 +64,7 @@ function AdminDashboard() {
   // Product management state
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [productForm, setProductForm] = useState({ name: '', acronym: '', code: '', unit: 'pcs' });
+  const [productForm, setProductForm] = useState({ name: '', acronym: '', unit: 'pcs' });
 
   // Oil batch management state
   const [oilBatchDialogOpen, setOilBatchDialogOpen] = useState(false);
@@ -153,23 +153,39 @@ function AdminDashboard() {
   // Product management functions
   const handleProductSubmit = async () => {
     try {
+
+  const finalAcronym = (productForm.acronym || '').trim().toUpperCase();
+      if (!/^[A-Z0-9]{2,12}$/.test(finalAcronym)) {
+        alert('Acronym must be 2–12 uppercase letters/numbers');
+        return;
+      }
+       const payload = {
+        name: (productForm.name || '').trim(),
+        acronym: finalAcronym,
+        // required by firebase.js normalizeProduct:
+        active: true,
+        inventoryCount: 0,
+        // keep whatever else you track locally; it will be ignored by normalizeProduct
+        unit: productForm.unit || 'pcs',
+      };
       if (editingProduct) {
-        await updateProduct(editingProduct.id, productForm);
+        await updateProduct(editingProduct.id, payload);
       } else {
-        await addProduct(productForm);
+        await addProduct(payload);
       }
       setProductDialogOpen(false);
       setEditingProduct(null);
-      setProductForm({ name: '', acronym: '', code: '', unit: 'pcs' });
+      setProductForm({ name: '', acronym: '', unit: 'pcs' });
       loadData();
     } catch (error) {
       console.error('Error saving product:', error);
+      alert(`Could not save product: ${error.message || error}`);
     }
   };
 
   const handleProductEdit = (product) => {
     setEditingProduct(product);
-    setProductForm({ name: product.name, acronym: product.acronym, code: product.code, unit: product.unit });
+    setProductForm({ name: product.name, acronym: product.acronym, unit: product.unit });
     setProductDialogOpen(true);
   };
 
@@ -329,7 +345,7 @@ function AdminDashboard() {
                 color="primary"
                 onClick={() => {
                   setEditingProduct(null);
-                  setProductForm({ name: '', acronym: '', code: '', unit: 'pcs' });
+                  setProductForm({ name: '', acronym: '', unit: 'pcs' });
                   setProductDialogOpen(true);
                 }}
               >
@@ -343,7 +359,7 @@ function AdminDashboard() {
                   <ListItem>
                     <ListItemText
                       primary={`${product.name} (${product.acronym})`}
-                      secondary={`Code: ${product.code} | Unit: ${product.unit}`}
+                      secondary={`Unit: ${product.unit}`}
                     />
                     <IconButton onClick={() => handleProductEdit(product)}>
                       <Edit />
@@ -529,13 +545,13 @@ function AdminDashboard() {
             onChange={(e) => setProductForm({ ...productForm, acronym: e.target.value })}
             sx={{ mb: 2 }}
           />
-          <TextField
+          {/* <TextField
             fullWidth
             label="Code"
             value={productForm.code}
             onChange={(e) => setProductForm({ ...productForm, code: e.target.value })}
             sx={{ mb: 2 }}
-          />
+          /> */}
           <TextField
             fullWidth
             label="Unit"
