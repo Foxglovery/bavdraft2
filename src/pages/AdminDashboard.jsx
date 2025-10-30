@@ -64,7 +64,7 @@ function AdminDashboard() {
   // Product management state
   const [productDialogOpen, setProductDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
-  const [productForm, setProductForm] = useState({ name: '', acronym: '', unit: 'pcs' });
+  const [productForm, setProductForm] = useState({ name: '', acronym: '', unit: 'pcs', unitQty: 1 });
 
   // Oil batch management state
   const [oilBatchDialogOpen, setOilBatchDialogOpen] = useState(false);
@@ -152,36 +152,56 @@ function AdminDashboard() {
 
   // Product management functions
   const handleProductSubmit = async () => {
-    try {
+  try {
+    const name = (productForm.name || '').trim();
+    const finalAcronym = (productForm.acronym || '').trim().toUpperCase();
+    const unit = (productForm.unit || 'pcs').trim();
+    const unitQtyRaw = productForm.unitQty ?? 1;
+    const unitQty = Number(unitQtyRaw);
 
-  const finalAcronym = (productForm.acronym || '').trim().toUpperCase();
-      if (!/^[A-Z0-9]{2,12}$/.test(finalAcronym)) {
-        alert('Acronym must be 2–12 uppercase letters/numbers');
-        return;
-      }
-       const payload = {
-        name: (productForm.name || '').trim(),
-        acronym: finalAcronym,
-        // required by firebase.js normalizeProduct:
-        active: true,
-        inventoryCount: 0,
-        // keep whatever else you track locally; it will be ignored by normalizeProduct
-        unit: productForm.unit || 'pcs',
-      };
-      if (editingProduct) {
-        await updateProduct(editingProduct.id, payload);
-      } else {
-        await addProduct(payload);
-      }
-      setProductDialogOpen(false);
-      setEditingProduct(null);
-      setProductForm({ name: '', acronym: '', unit: 'pcs' });
-      loadData();
-    } catch (error) {
-      console.error('Error saving product:', error);
-      alert(`Could not save product: ${error.message || error}`);
+    // Basic validation
+    if (!name) {
+      alert('Name is required');
+      return;
     }
-  };
+    if (!/^[A-Z0-9]{2,12}$/.test(finalAcronym)) {
+      alert('Acronym must be 2–12 uppercase letters/numbers');
+      return;
+    }
+    if (!(unitQty > 0) || Number.isNaN(unitQty)) {
+      alert('Quantity per item must be a number greater than 0');
+      return;
+    }
+    if (unit === 'pcs' && !Number.isInteger(unitQty)) {
+      alert('For "pcs", quantity per item must be an integer (e.g., 1, 5, 10).');
+      return;
+    }
+
+    const payload = {
+      name,
+      acronym: finalAcronym,
+      active: true,
+      inventoryCount: 0,
+      unit,                  // 'pcs' | 'oz' | 'lb' | etc.
+      unitQty,               // numeric qty per sellable item
+    };
+
+    if (editingProduct) {
+      await updateProduct(editingProduct.id, payload);
+    } else {
+      await addProduct(payload);
+    }
+
+    setProductDialogOpen(false);
+    setEditingProduct(null);
+    setProductForm({ name: '', acronym: '', unit: 'pcs', unitQty: 1 });
+    loadData();
+  } catch (error) {
+    console.error('Error saving product:', error);
+    alert(`Could not save product: ${error.message || error}`);
+  }
+};
+
 
   const handleProductEdit = (product) => {
     setEditingProduct(product);
@@ -564,9 +584,20 @@ function AdminDashboard() {
       <MenuItem value="pcs">pcs</MenuItem>
       <MenuItem value="oz">oz</MenuItem>
       <MenuItem value="lb">lb</MenuItem>
-      <MenuItem value="bags">bags</MenuItem>
       
     </Select>
+    
+    <TextField
+  fullWidth
+  margin="dense"
+  type="number"
+  inputProps={{ step: productForm.unit === 'pcs' ? 1 : 'any', min: 1 }}
+  label={productForm.unit === 'pcs' ? 'Pieces per item' : `${productForm.unit} per item`}
+  value={productForm.unitQty ?? 1}
+  onChange={(e) =>
+    setProductForm({ ...productForm, unitQty: e.target.value === '' ? '' : Number(e.target.value) })
+  }
+/>
   </FormControl>
         </DialogContent>
         <DialogActions>

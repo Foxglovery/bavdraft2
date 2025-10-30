@@ -71,6 +71,7 @@ const normalizeProduct = (data) => {
     inventoryCount: Number(data.inventoryCount),
     name: String(data.name).trim(),
     unit: data.unit ? String(data.unit).trim() : "pcs", // ✅ default
+    unitQty: Number(data.unitQty ?? 1),
   };
 };
 
